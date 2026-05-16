@@ -5,7 +5,7 @@ import { X, ParkingCircle, User, CheckCircle, AlertCircle, Loader } from "lucide
 // ─────────────────────────────────────────────────────────────
 //  SlotModal — shown when driver clicks an available spot
 // ─────────────────────────────────────────────────────────────
-const SlotModal = ({ spot, account, contract, onClose, onReserved }) => {
+const SlotModal = ({ spot, account, contract, onClose, onReserved, onMockReserve }) => {
   const [duration, setDuration] = useState("60");
   const [selfMode, setSelfMode] = useState(true);
   const [targetDriver, setTargetDriver] = useState("");
@@ -13,24 +13,35 @@ const SlotModal = ({ spot, account, contract, onClose, onReserved }) => {
 
   if (!spot) return null;
 
-  const priceWei = spot.pricePerMinute;
+  const priceWei    = BigInt(spot.pricePerMinute ?? "0"); // string OR BigInt → BigInt
   const durationBig = BigInt(Number(duration) || 0);
-  const rent = priceWei * durationBig;
-  const deposit = rent * 2n;
-  const total = rent + deposit;
+  const rent        = priceWei * durationBig;
+  const deposit     = rent * 2n;
+  const total       = rent + deposit;
 
   const handleReserve = async () => {
+    if (!duration || Number(duration) <= 0)
+      return setTxState({ status: "error", error: "Enter a valid duration." });
+
+    // ── Mock spot: reserve locally, no MetaMask ──────────────────────
+    if (spot.isMock) {
+      setTxState({ status: "loading", hash: "", error: "" });
+      await new Promise(r => setTimeout(r, 600)); // brief animation
+      onMockReserve && onMockReserve(spot.id);
+      setTxState({ status: "success", hash: "0xMockLocal...", error: "" });
+      onReserved && onReserved(spot.id);
+      return;
+    }
+
+    // ── Real on-chain spot ───────────────────────────────────────────
     if (!contract) return setTxState({ status: "error", error: "Connect wallet first." });
     const rawDriver = selfMode ? account : targetDriver.trim();
-    // ethers.getAddress() validates + checksums — prevents ENS lookup on Monad
     let driver;
     try {
       driver = ethers.getAddress(rawDriver);
     } catch {
       return setTxState({ status: "error", error: "Invalid Ethereum address." });
     }
-    if (!duration || Number(duration) <= 0)
-      return setTxState({ status: "error", error: "Enter a valid duration." });
 
     try {
       setTxState({ status: "loading", hash: "", error: "" });
@@ -38,7 +49,7 @@ const SlotModal = ({ spot, account, contract, onClose, onReserved }) => {
       setTxState({ status: "loading", hash: tx.hash, error: "" });
       await tx.wait();
       setTxState({ status: "success", hash: tx.hash, error: "" });
-      onReserved(spot.id); // notify parent to update map color
+      onReserved(spot.id);
     } catch (err) {
       setTxState({ status: "error", hash: "", error: err.reason || err.message });
     }
